@@ -1506,9 +1506,8 @@ class RemoteDialog(tk.Toplevel):
         self._build()
         self.protocol("WM_DELETE_WINDOW", self._cancel)
         self.update_idletasks()
-        w, h = 820, 700
-        self.minsize(700, 480)
-        self._center(w, h)
+        self.minsize(860, 520)
+        self._restore_geometry()
         self.grab_set()
         self.focus_force()
         if self.items:
@@ -1516,13 +1515,32 @@ class RemoteDialog(tk.Toplevel):
         else:
             self._show_new()
 
-    def _center(self, w: int, h: int) -> None:
-        self.update_idletasks()
-        rx, ry = self.app.root.winfo_rootx(), self.app.root.winfo_rooty()
-        rw, rh = self.app.root.winfo_width(), self.app.root.winfo_height()
-        x = max(0, rx + (rw - w) // 2)
-        y = max(0, ry + (rh - h) // 3)
+    def _restore_geometry(self) -> None:
+        """默认开得宽一些，之后记住上次的尺寸位置。"""
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w, h = 1320, 700
+        x = y = None
+        saved = str(self.app.cfg.get("remote_dlg_geometry") or "").strip()
+        m = re.match(r"(\d+)x(\d+)(?:([+-]\d+)([+-]\d+))?", saved)
+        if m:
+            w = min(max(int(m.group(1)), 860), sw - 40)
+            h = min(max(int(m.group(2)), 520), sh - 60)
+            if m.group(3):
+                x = min(max(int(m.group(3)), 0), max(0, sw - w))
+                y = min(max(int(m.group(4)), 0), max(0, sh - h))
+        if x is None:
+            rx, ry = self.app.root.winfo_rootx(), self.app.root.winfo_rooty()
+            rw, rh = self.app.root.winfo_width(), self.app.root.winfo_height()
+            x = max(0, rx + (rw - w) // 2)
+            y = max(0, ry + (rh - h) // 3)
         self.geometry(f"{w}x{h}+{x}+{y}")
+
+    def _remember_geometry(self) -> None:
+        try:
+            self.app.cfg["remote_dlg_geometry"] = self.geometry()
+            save_config(self.app._collect_config())
+        except Exception:  # noqa: BLE001
+            pass
 
     def _build(self) -> None:
         outer = ttk.Frame(self, padding=12)
@@ -1533,7 +1551,7 @@ class RemoteDialog(tk.Toplevel):
         # 左：服务列表
         left = ttk.LabelFrame(outer, text=" 已添加的服务 ", padding=8)
         left.grid(row=0, column=0, sticky="nsw", padx=(0, 12))
-        self.listbox = tk.Listbox(left, width=26, height=9, exportselection=False,
+        self.listbox = tk.Listbox(left, width=30, height=10, exportselection=False,
                                   activestyle="none")
         self.listbox.pack(fill="y", expand=True)
         self.listbox.bind("<<ListboxSelect>>", lambda e: self._on_pick())
@@ -1583,9 +1601,9 @@ class RemoteDialog(tk.Toplevel):
             "OpenAI 兼容服务要填模型名（如 qwen2.5-7b），LibreTranslate 可以留空。"
         )
         ttk.Label(outer, text=tips, style="Muted.TLabel", justify="left",
-                  wraplength=700).grid(row=1, column=0, columnspan=2, sticky="w", pady=(10, 0))
+                  wraplength=1240).grid(row=1, column=0, columnspan=2, sticky="w", pady=(10, 0))
         self.test_label = ttk.Label(outer, text="", style="Muted.TLabel",
-                                    wraplength=700, justify="left")
+                                    wraplength=1240, justify="left")
         self.test_label.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
         # 底部按钮
@@ -1743,6 +1761,7 @@ class RemoteDialog(tk.Toplevel):
         self._close()
 
     def _close(self) -> None:
+        self._remember_geometry()
         try:
             self.grab_release()
         except Exception:  # noqa: BLE001

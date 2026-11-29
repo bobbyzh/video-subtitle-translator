@@ -44,6 +44,7 @@ DEFAULTS = {
     "win_geometry": "",        # 上次退出时的窗口位置尺寸，如 "1996x1339+308+308"
     "sash_ratio": 0.0,         # 视频列表/日志分栏位置（占整个分栏高度的比例）
     "style_dlg_geometry": "",  # 「字幕样式」弹窗上次的尺寸位置
+    "remote_dlg_geometry": "", # 「翻译资源」弹窗上次的尺寸位置
     "col_widths": {"name": 400, "info": 140, "source": 210, "status": 180},  # 视频列表各栏宽度
 }
 
