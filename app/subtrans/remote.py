@@ -202,7 +202,6 @@ class RemoteProvider:
         prompt = (_chat_prompt(text, prev, terms_text) if attempt == 0
                   else PROMPT_STRICT.format(terms="", text=text))
         payload = {
-            "model": self.svc.get("model") or "",
             "messages": [
                 {"role": "system",
                  "content": "你是专业的影视字幕译者，译文简洁自然、口语化，只输出译文。"},
@@ -212,6 +211,8 @@ class RemoteProvider:
             "max_tokens": MAX_TOKENS,
             "stream": False,
         }
+        if self.svc.get("model"):
+            payload["model"] = self.svc["model"]
         raw = _post(_endpoint(self.svc), payload, _headers(self.svc),
                     self.svc["timeout"])
         content = _parse_chat(raw)

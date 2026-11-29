@@ -18,9 +18,14 @@ DEFAULTS = {
     "bilingual_format": "srt",  # srt = 两条独立字幕（最兼容）/ ass = ASS 排版固定 / both
     "translate_engine": "auto",  # auto = 离线优先失败回落在线 / local / online / remote（自建服务）
     "local_model": "fast",     # fast = Hy-MT2-1.8B（快）/ quality = Hunyuan-MT-7B（质量优先）
-    "remote_services": [],     # 自建/远程翻译服务列表（NAS 或公网），见 remote.py
-    "remote_active": "",       # 当前选中的翻译服务名称
-    "burn_in": False,          # 是否把字幕烧进视频（硬字幕，输出 .hardsub.mkv）
+    # 自建/远程翻译服务（NAS 或公网），见 remote.py；Key 不写进源码，存在 data\config.json 里
+    "remote_services": [
+        {"name": "NAS", "kind": "openai",
+         "base_url": "http://192.168.50.181:8080", "model": "", "api_key": "", "timeout": 60},
+        {"name": "公网", "kind": "openai",
+         "base_url": "http://47.114.124.59:8080", "model": "", "api_key": "", "timeout": 60},
+    ],
+    "remote_active": "公网",     # 当前选中的翻译服务名称    "burn_in": False,          # 是否把字幕烧进视频（硬字幕，输出 .hardsub.mkv）
     "burn_crf": 20,            # 硬字幕视频的 x264 质量（越小越清晰、文件越大）
     "burn_preset": "medium",   # 硬字幕转码速度档
     "bracket_mode": "drop",   # 纯标注（[MUSIC]、(laughs)、【掌声】）：drop = 丢弃 / keep = 保留原文不译

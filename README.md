@@ -10,7 +10,7 @@
 
 - **字幕来源自动化**：优先读视频内嵌英文字幕轨（srt / ass / mov_text）；没有就自动切到 faster-whisper 语音识别（tiny / base / small / medium 四档可切）。
 - **三种翻译通道**：在线（Google + MyMemory，免 API Key）、本地大模型（腾讯混元 Hy-MT2-1.8B / Hunyuan-MT-7B，llama.cpp + GGUF，纯 CPU 可跑）、自建远程服务（NAS 或公网上的翻译 API）；「自动」模式离线优先、失败回落在线。
-  自建服务支持 **OpenAI 兼容接口**（llama.cpp server、Ollama、LM Studio、vLLM、Xinference、one-api / new-api 网关）与 **LibreTranslate**，地址可以是局域网 `http://192.168.1.20:8080`，也可以是端口映射/反代后的公网域名。服务可保存多套（名称、类型、地址、模型名、API Key、超时），在「翻译资源」下拉里挑选当前使用的那一套，点「管理…」增删并「测试连接」。
+  自建服务支持 **OpenAI 兼容接口**（llama.cpp server、Ollama、LM Studio、vLLM、Xinference、one-api / new-api 网关）与 **LibreTranslate**，地址可以是局域网 `http://192.168.1.20:8080`，也可以是端口映射/反代后的公网域名。服务可保存多套（名称、类型、地址、模型名、API Key、超时），在「翻译资源」下拉里挑选当前使用的那一套，点「管理…」增删并「测试连接」。缺省已内置词典工具在用的两套服务：**NAS**（`http://192.168.50.181:8080`）与**公网**（`http://47.114.124.59:8080`），都是 llama.cpp 上的 Hy-MT2-1.8B；API Key 只存在本机 `data\config.json`，不写进源码与仓库。
 - **中英对照**：SRT（两条时间轴相同的字幕，兼容性最好）或 ASS（字体/字号/颜色/描边/位置可调，需播放器 libass 渲染）。
 - **字幕样式**：独立设置窗口，实时深色预览；中英文可分别设字号和颜色，支持加粗、描边、置顶/置底，字号按视频分辨率自动等比缩放。
 - **硬字幕**：一键用 ffmpeg + libass 把中英双行烧进画面，输出 `.hardsub.mkv`，任何播放器都不会压行。
