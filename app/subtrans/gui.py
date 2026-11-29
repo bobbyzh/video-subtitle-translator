@@ -168,16 +168,32 @@ class App:
 
     def _init_sash(self) -> None:
         """日志区高度：优先还原上次拖出来的比例，否则默认留 200px。"""
+        ratio = self.cfg.get("sash_ratio")
+        self._sash_ratio = float(ratio) if isinstance(ratio, (int, float)) and 0.2 <= float(ratio) <= 0.95 else None
+        # 窗口刚起来时分栏还没定尺寸，量到的高度不可靠；前 2.5 秒跟随尺寸反复校正
+        self._sash_deadline = time.time() + 2.5
+        self._apply_sash()
+        self.paned.bind("<Configure>", self._on_paned_resize)
+        self.paned.bind("<ButtonRelease-1>", self._clamp_sash)
+
+    def _apply_sash(self) -> None:
         try:
             h = self.paned.winfo_height()
-            ratio = self.cfg.get("sash_ratio")
-            if isinstance(ratio, (int, float)) and 0.2 <= float(ratio) <= 0.95:
-                self.paned.sashpos(0, int(h * float(ratio)))
-            elif h > 400:
-                self.paned.sashpos(0, max(360, h - 200))
+            if h < 260:
+                return      # 还没真正排好版，先别设，免得 sash 被压到负数
+            if self._sash_ratio:
+                pos = int(h * self._sash_ratio)
+            else:
+                pos = max(360, h - 200)
+            self.paned.sashpos(0, pos)
         except Exception:  # noqa: BLE001
             pass
-        self.paned.bind("<ButtonRelease-1>", self._clamp_sash)
+        self._clamp_sash()
+
+    def _on_paned_resize(self, _event=None) -> None:
+        if time.time() > getattr(self, "_sash_deadline", 0):
+            return
+        self._apply_sash()
 
     def _paint_grip(self, hover: bool = False) -> None:
         """画一条可拖动的手柄：细横线 + 中间三道小横杠。"""
@@ -197,6 +213,7 @@ class App:
     def _grip_press(self, event) -> None:
         self._grip_y = event.y_root
         self._grip_sash = self.paned.sashpos(0)
+        self._sash_deadline = 0        # 用户开始手动拖了，停止自动校正
 
     def _grip_drag(self, event) -> None:
         """拖动「列表下方 / 设置上方」的横条：往下拖列表变大、日志变小。"""
@@ -212,11 +229,15 @@ class App:
         """拖动后把分栏位置夹住：设置区不被压扁，日志也留一条缝。"""
         try:
             h = self.paned.winfo_height()
+            if h < 260:
+                return      # 尺寸还没稳定，别乱设
             fixed = (self._header.winfo_reqheight() + self._opts_card.winfo_reqheight()
                      + self._actions.winfo_reqheight() + self.progress.winfo_reqheight()
                      + 60)
-            low = min(fixed + 80, h - 140)   # 列表至少留一点
-            high = max(low, h - 140)         # 日志区至少留 140px
+            log_h = min(220, max(120, h // 4))
+            high = max(160, h - log_h)      # 日志区至少留 log_h
+            low = min(fixed + 80, high - 20) if high > 180 else high
+            low = max(low, 120)
             pos = self.paned.sashpos(0)
             if pos < low:
                 self.paned.sashpos(0, low)
