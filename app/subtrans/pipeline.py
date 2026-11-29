@@ -39,6 +39,7 @@ class Options:
     bilingual_format: str = "srt"
     translate_engine: str = "online"
     local_model: str = "fast"
+    remote_service: dict | None = None   # 远程/NAS 翻译服务配置（translate_engine=remote 时用）
     burn_in: bool = False
     burn_crf: int = 20
     burn_preset: str = "medium"
@@ -221,6 +222,7 @@ def process_file(
                 engine=opts.translate_engine,
                 local_model=opts.local_model,
                 bracket_mode=opts.bracket_mode,
+                remote_service=opts.remote_service,
             )
             try:
                 translated_texts, failures = translator.translate_texts(

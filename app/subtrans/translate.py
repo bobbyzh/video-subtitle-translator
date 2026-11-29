@@ -218,8 +218,40 @@ class LocalProvider:
         return self.translate_batch([text], target)[0]
 
 
+class RemoteProvider:
+    """NAS / 公网自建的翻译服务（OpenAI 兼容或 LibreTranslate），由用户选定。"""
+
+    name = "远程服务"
+
+    def __init__(self, service: dict, log=None):
+        from .remote import RemoteError, RemoteProvider as _Remote
+
+        self.svc = service
+        self.name = f"远程服务（{service.get('name', '')}）"
+        try:
+            self._impl = _Remote(service, log=log)
+        except RemoteError as exc:
+            raise TranslateError(str(exc)) from exc
+        self.start_failed = False
+
+    def translate_batch(self, texts: list[str], target: str = "zh-CN",
+                        cancel=None, prev: list[str] | None = None) -> list[str]:
+        from .remote import RemoteError
+
+        try:
+            out = self._impl.translate_batch(texts, target, cancel=cancel, prev=prev)
+        except RemoteError as exc:
+            raise TranslateError(str(exc)) from exc
+        if not any(out):
+            raise TranslateError("远程服务没有返回结果")
+        return out
+
+    def translate_one(self, text: str, target: str = "zh-CN") -> str:
+        return self.translate_batch([text], target)[0]
+
+
 def engine_available(engine: str, tier: str = "fast") -> tuple[bool, str]:
-    """离线引擎是否就绪（在线/自动模式默认可用）。"""
+    """离线引擎是否就绪（在线/自动/远程模式默认可用）。"""
     if engine not in ("local", "auto"):
         return True, ""
     from . import localmt
@@ -267,10 +299,12 @@ class Translator:
         engine: str = "online",
         local_model: str = "fast",
         bracket_mode: str = "drop",
+        remote_service: dict | None = None,
     ):
         self.target = target
         self.local_model = local_model if local_model in ("fast", "quality") else "fast"
-        self.engine = engine if engine in ("online", "local", "auto") else "online"
+        self.engine = engine if engine in ("online", "local", "auto", "remote") else "online"
+        self.remote_service = remote_service if isinstance(remote_service, dict) else None
         self.bracket_mode = bracket_mode if bracket_mode in ("drop", "keep") else "drop"
         self.cache_file = Path(cache_file) if cache_file else None
         self.log = log or (lambda msg: None)
@@ -314,6 +348,12 @@ class Translator:
         pending: list[int] = []
         # 缓存按「引擎+模型档位」分开：切到 7B 时不会拿 1.8B/在线的旧译文冒充
         namespace = f"{self.engine}:{self.local_model}"
+        if self.engine == "remote":
+            svc = self.remote_service or {}
+            namespace = (
+                f"remote:{svc.get('name', '')}|{svc.get('model', '')}|"
+                f"{svc.get('base_url', '')}"
+            )
         hits = 0
         # 方括号标注（[MUSIC]、(laughs)、♪）按设置处理：默认丢弃，不送进模型硬译
         sources = list(texts)
@@ -354,6 +394,15 @@ class Translator:
         google = GoogleProvider()
         fallback = MyMemoryProvider()
         local: LocalProvider | None = None
+        remote: RemoteProvider | None = None
+        if self.engine == "remote":
+            if not self.remote_service:
+                raise TranslateError("没有选择翻译服务，请在「翻译资源」里选一套可用的服务")
+            remote = RemoteProvider(self.remote_service, log=self.log)
+            self.log(
+                f"使用远程翻译服务「{self.remote_service.get('name', '')}」"
+                f"（{self.remote_service.get('base_url', '')}）"
+            )
         if self.engine in ("local", "auto"):
             from . import localmt
 
@@ -377,7 +426,9 @@ class Translator:
                 raise TranslateError("已停止")
             chunk = [sources[i] for i in chunk_indices]
             prev = [sources[i - 1] if i > 0 else "" for i in chunk_indices]
-            if local is not None:
+            if remote is not None:
+                translated = self._translate_chunk_remote(chunk, remote, cancel, prev)
+            elif local is not None:
                 translated = self._translate_chunk_local(chunk, local, cancel, prev)
                 if self.engine == "auto" and local is not None:
                     # 自动模式：离线没出的行用在线补译
@@ -414,7 +465,7 @@ class Translator:
             done += len(chunk)
             if progress:
                 progress(done, max(total, 1))
-            if local is None:
+            if local is None and remote is None:
                 time.sleep(0.18 + random.random() * 0.12)
 
         if failures:
@@ -425,8 +476,8 @@ class Translator:
     def _chunks(self, pending: list[int], texts: list[str], engine: str = "online"):
         chunk: list[int] = []
         chars = 0
-        limit_chars = 6000 if engine in ("local", "auto") else MAX_CHUNK_CHARS
-        limit_lines = 12 if engine in ("local", "auto") else MAX_CHUNK_LINES
+        limit_chars = 6000 if engine in ("local", "auto", "remote") else MAX_CHUNK_CHARS
+        limit_lines = 12 if engine in ("local", "auto", "remote") else MAX_CHUNK_LINES
         for idx in pending:
             text = texts[idx]
             text_len = len(text)
@@ -450,6 +501,25 @@ class Translator:
             self.log(f"离线翻译这一批失败：{exc}")
             out = [""] * len(chunk)
         return out
+
+    def _translate_chunk_remote(
+        self, chunk: list[str], remote: RemoteProvider, cancel,
+        prev: list[str] | None = None,
+    ) -> list[str]:
+        try:
+            return remote.translate_batch(chunk, self.target, cancel=cancel, prev=prev)
+        except TranslateError:
+            if cancel and cancel.is_set():
+                raise
+            self.log(f"远程翻译这一批失败，稍后重试")
+            time.sleep(1.0)
+            try:
+                return remote.translate_batch(chunk, self.target, cancel=cancel, prev=prev)
+            except TranslateError as exc:
+                if cancel and cancel.is_set():
+                    raise
+                self.log(f"远程翻译服务不可用：{exc}")
+                return [""] * len(chunk)
 
     def _translate_chunk(
         self,
@@ -506,8 +576,16 @@ class Translator:
 
 
 def check_translation(target: str = "zh-CN", log=None, engine: str = "online",
-                      local_model: str = "fast") -> tuple[bool, str]:
+                      local_model: str = "fast",
+                      remote_service: dict | None = None) -> tuple[bool, str]:
     """启动时自检：确认翻译通道可用。"""
+    if engine == "remote":
+        from . import remote as remote_mod
+
+        if not remote_service:
+            return False, "还没选择翻译服务，请打开「翻译资源」添加并选用一套"
+        ok, msg = remote_mod.test_service(remote_service)
+        return ok, msg
     if engine in ("local", "auto"):
         from . import localmt
 

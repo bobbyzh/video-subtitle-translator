@@ -16,8 +16,10 @@ DEFAULTS = {
     "translate": True,         # 关掉则只输出英文字幕
     "bilingual": True,         # 是否输出中英对照字幕（中文在上、英文在下）
     "bilingual_format": "srt",  # srt = 两条独立字幕（最兼容）/ ass = ASS 排版固定 / both
-    "translate_engine": "auto",  # auto = 离线优先失败回落在线 / local / online
+    "translate_engine": "auto",  # auto = 离线优先失败回落在线 / local / online / remote（自建服务）
     "local_model": "fast",     # fast = Hy-MT2-1.8B（快）/ quality = Hunyuan-MT-7B（质量优先）
+    "remote_services": [],     # 自建/远程翻译服务列表（NAS 或公网），见 remote.py
+    "remote_active": "",       # 当前选中的翻译服务名称
     "burn_in": False,          # 是否把字幕烧进视频（硬字幕，输出 .hardsub.mkv）
     "burn_crf": 20,            # 硬字幕视频的 x264 质量（越小越清晰、文件越大）
     "burn_preset": "medium",   # 硬字幕转码速度档

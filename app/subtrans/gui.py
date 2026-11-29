@@ -41,6 +41,7 @@ ENGINE_LABELS = {
     "auto": "自动（优先离线，失败回落在线）",
     "local": "离线模型（不联网，较慢）",
     "online": "在线接口（Google，联网，速度快）",
+    "remote": "自建服务（NAS / 公网翻译 API）",
 }
 
 LOCAL_MODEL_LABELS = {
@@ -99,7 +100,8 @@ class App:
         self.root.after(300, self._init_sash)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         threading.Thread(target=self._self_check,
-                         args=(self._current_engine(), self._current_local_model()),
+                         args=(self._current_engine(), self._current_local_model(),
+                               self._current_remote()),
                          daemon=True).start()
 
     def _setup_style_vars(self) -> None:
@@ -117,6 +119,8 @@ class App:
             self.font_families = sorted(set(tkfont.families()))
         except Exception:  # noqa: BLE001
             self.font_families = ["Microsoft YaHei", "SimHei", "SimSun", "KaiTi", "SimSun"]
+        self._remote_dialog: "RemoteDialog | None" = None
+        self._remote_services: list[dict] = []
         self._style_dialog: "StyleDialog | None" = None
 
     # ---------------- 窗口与样式 ----------------
@@ -426,7 +430,7 @@ class App:
                             row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
         flags.columnconfigure(2, weight=1)
 
-        # ---- 右列：翻译引擎 → 字幕样式 ----
+        # ---- 右列：翻译引擎 → 翻译资源 → 字幕样式 ----
         ttk.Label(right, text="翻译引擎").grid(row=0, column=0, sticky="w", pady=4)
         self.engine_var = tk.StringVar()
         self.engine_box = ttk.Combobox(
@@ -438,31 +442,47 @@ class App:
         self.engine_hint.grid(row=0, column=2, sticky="w", padx=(8, 0), pady=4)
         self.engine_box.bind("<<ComboboxSelected>>", lambda e: self._update_engine_hint())
 
-        ttk.Label(right, text="离线模型").grid(row=1, column=0, sticky="w", pady=4)
+        # 翻译资源：NAS / 公网部署的翻译服务，由用户从列表里挑一套
+        ttk.Label(right, text="翻译资源").grid(row=1, column=0, sticky="w", pady=4)
+        resource_row = ttk.Frame(right)
+        resource_row.grid(row=1, column=1, columnspan=2, sticky="ew", pady=4)
+        self.remote_var = tk.StringVar()
+        self.remote_box = ttk.Combobox(
+            resource_row, textvariable=self.remote_var, state="readonly", width=30,
+        )
+        self.remote_box.pack(side="left")
+        self.remote_box.bind("<<ComboboxSelected>>", lambda e: self._on_remote_selected())
+        ttk.Button(resource_row, text="管理…", width=7,
+                   command=self._open_remote_dialog).pack(side="left", padx=(6, 0))
+        self.remote_hint = ttk.Label(right, text="", style="Muted.TLabel",
+                                     wraplength=430, justify="left")
+        self.remote_hint.grid(row=2, column=1, columnspan=2, sticky="w", pady=(0, 2))
+
+        ttk.Label(right, text="离线模型").grid(row=3, column=0, sticky="w", pady=4)
         self.local_model_var = tk.StringVar()
         self.local_model_box = ttk.Combobox(
             right, textvariable=self.local_model_var, state="readonly",
             values=list(LOCAL_MODEL_LABELS.values()), width=34,
         )
-        self.local_model_box.grid(row=1, column=1, sticky="w", pady=4)
+        self.local_model_box.grid(row=3, column=1, sticky="w", pady=4)
         self.local_model_hint = ttk.Label(right, text="", style="Muted.TLabel")
-        self.local_model_hint.grid(row=1, column=2, sticky="w", padx=(8, 0), pady=4)
+        self.local_model_hint.grid(row=3, column=2, sticky="w", padx=(8, 0), pady=4)
         self.local_model_box.bind("<<ComboboxSelected>>", lambda e: self._update_engine_hint())
 
-        ttk.Label(right, text="方括号标注").grid(row=2, column=0, sticky="w", pady=4)
+        ttk.Label(right, text="方括号标注").grid(row=4, column=0, sticky="w", pady=4)
         self.bracket_var = tk.StringVar()
         self.bracket_box = ttk.Combobox(
             right, textvariable=self.bracket_var, state="readonly",
             values=list(BRACKET_MODES.values()), width=34,
         )
-        self.bracket_box.grid(row=2, column=1, sticky="w", pady=4)
+        self.bracket_box.grid(row=4, column=1, sticky="w", pady=4)
         ttk.Label(right, text="年份/编号/括号台词不算标注",
-                  style="Muted.TLabel").grid(row=2, column=2, sticky="w", padx=(8, 0))
+                  style="Muted.TLabel").grid(row=4, column=2, sticky="w", padx=(8, 0))
 
         # 字幕样式（独立对话框设置，只对 ASS 与硬字幕生效；SRT 只能塞颜色标签）
-        ttk.Label(right, text="字幕样式").grid(row=3, column=0, sticky="w", pady=4)
+        ttk.Label(right, text="字幕样式").grid(row=5, column=0, sticky="w", pady=4)
         style_row = ttk.Frame(right)
-        style_row.grid(row=3, column=1, columnspan=2, sticky="ew", pady=4)
+        style_row.grid(row=5, column=1, columnspan=2, sticky="ew", pady=4)
         ttk.Button(style_row, text="调整样式…",
                    command=self._open_style_dialog).pack(side="left")
         self.style_summary = ttk.Label(style_row, text="", style="Muted.TLabel",
@@ -532,6 +552,7 @@ class App:
         self.bi_format_var.set(BILINGUAL_FORMATS.get(fmt, BILINGUAL_FORMATS["srt"]))
         engine = cfg.get("translate_engine", "auto")
         self.engine_var.set(ENGINE_LABELS.get(engine, ENGINE_LABELS["auto"]))
+        self._load_remote_services(cfg.get("remote_services"), cfg.get("remote_active", ""))
         tier = cfg.get("local_model", "fast")
         self.local_model_var.set(
             LOCAL_MODEL_LABELS.get(tier, LOCAL_MODEL_LABELS["fast"])
@@ -564,6 +585,57 @@ class App:
             if label == text:
                 return key
         return "fast"
+
+    # ---------- 翻译资源（NAS / 公网服务） ----------
+    def _load_remote_services(self, services, active: str) -> None:
+        from . import remote as remote_mod
+
+        self._remote_services = remote_mod.normalize_all(services)
+        names = [s["name"] for s in self._remote_services]
+        self.remote_box.configure(values=names)
+        if active in names:
+            self.remote_var.set(active)
+        elif names:
+            self.remote_var.set(names[0])
+        else:
+            self.remote_var.set("")
+        self._update_remote_hint()
+
+    def _current_remote(self) -> dict | None:
+        from . import remote as remote_mod
+
+        if not self.remote_var.get():
+            return None
+        return remote_mod.find(getattr(self, "_remote_services", []), self.remote_var.get())
+
+    def _update_remote_hint(self) -> None:
+        from . import remote as remote_mod
+
+        svc = self._current_remote()
+        self.remote_hint.configure(text=remote_mod.describe(svc))
+
+    def _on_remote_selected(self) -> None:
+        self._update_remote_hint()
+        cfg = dict(self.cfg)
+        cfg["remote_active"] = self.remote_var.get()
+        save_config(cfg)
+        self._update_engine_hint()
+
+    def _open_remote_dialog(self) -> None:
+        if self._remote_dialog is not None and self._remote_dialog.winfo_exists():
+            self._remote_dialog.lift()
+            self._remote_dialog.focus_force()
+            return
+        self._remote_dialog = RemoteDialog(self)
+
+    def _apply_remote_services(self, services: list[dict], active: str) -> None:
+        """对话框保存后回写界面与配置文件。"""
+        self._load_remote_services(services, active)
+        cfg = dict(self.cfg)
+        cfg["remote_services"] = self._remote_services
+        cfg["remote_active"] = self.remote_var.get()
+        save_config(cfg)
+        self._update_engine_hint()
 
     def _current_bracket_mode(self) -> str:
         label = self.bracket_var.get()
@@ -635,6 +707,16 @@ class App:
         tier = self._current_local_model()
         spec = localmt.MODELS.get(tier, localmt.MODELS["fast"])
         has = localmt.is_available(tier)
+        uses_local = engine in ("local", "auto")
+        self.local_model_box.configure(state="readonly" if uses_local else "disabled")
+        if engine == "remote":
+            svc = self._current_remote()
+            if svc:
+                self.engine_hint.configure(text="用选中的翻译服务")
+            else:
+                self.engine_hint.configure(text="请先在「翻译资源」里添加服务")
+            self.local_model_hint.configure(text="")
+            return
         if engine == "online":
             self.engine_hint.configure(text="需要联网")
             self.local_model_hint.configure(text="")
@@ -676,6 +758,8 @@ class App:
                 cfg["bilingual_format"] = key
         cfg["translate_engine"] = self._current_engine()
         cfg["local_model"] = self._current_local_model()
+        cfg["remote_services"] = getattr(self, "_remote_services", [])
+        cfg["remote_active"] = self.remote_var.get()
         cfg["bracket_mode"] = self._current_bracket_mode()
         style = self._style_from_ui()
         cfg["ass_font"] = style.font
@@ -840,6 +924,15 @@ class App:
             return
         cfg = self._collect_config()
         save_config(cfg)
+        if cfg.get("translate") and cfg.get("translate_engine") == "remote":
+            svc = self._current_remote()
+            if not svc:
+                messagebox.showerror(
+                    "还没选翻译服务",
+                    "「翻译引擎」选了自建服务，但「翻译资源」里没有可用的服务。\n\n"
+                    "点「管理…」添加一套（NAS 或公网地址 + 模型名），或者把翻译引擎改回其它档位。",
+                )
+                return
         if cfg.get("translate") and cfg.get("translate_engine") == "local":
             from . import localmt
 
@@ -887,6 +980,7 @@ class App:
             bilingual_format=cfg.get("bilingual_format", "srt"),
             translate_engine=cfg.get("translate_engine", "auto"),
             local_model=cfg.get("local_model", "fast"),
+            remote_service=self._current_remote() if cfg.get("translate_engine") == "remote" else None,
             burn_in=bool(cfg.get("burn_in", False)),
             burn_crf=int(cfg.get("burn_crf", 20) or 20),
             burn_preset=str(cfg.get("burn_preset", "medium") or "medium"),
@@ -1073,7 +1167,7 @@ class App:
             "· Whisper 模型首次使用需要下载（small 约 500MB），之后离线可用。",
         )
 
-    def _self_check(self, engine: str, tier: str) -> None:
+    def _self_check(self, engine: str, tier: str, remote: dict | None = None) -> None:
         if not ffmpeg_path():
             self.queue.put(("log", "⚠ 未检测到 ffmpeg，请运行「安装依赖.bat」"))
             return
@@ -1083,9 +1177,11 @@ class App:
             self.queue.put(("log", "语音识别组件就绪（faster-whisper）"))
         except ImportError:
             self.queue.put(("log", "⚠ 未安装 faster-whisper，语音识别不可用，请运行「安装依赖.bat」"))
-        ok, msg = check_translation(engine=engine, local_model=tier)
-        self.queue.put(("log", ("翻译通道：" if engine == "online" else "离线翻译：") + msg
-                       if ok else ("⚠ " + msg)))
+        if engine == "remote":
+            self.queue.put(("log", "翻译通道：正在测试自建翻译服务…"))
+        ok, msg = check_translation(engine=engine, local_model=tier, remote_service=remote)
+        label = {"online": "翻译通道：", "remote": "自建翻译服务："}.get(engine, "离线翻译：")
+        self.queue.put(("log", (label + msg) if ok else ("⚠ " + msg)))
 
 
 STYLE_DEFAULTS = {
@@ -1387,6 +1483,272 @@ class StyleDialog(tk.Toplevel):
             pass
         if self.app._style_dialog is self:
             self.app._style_dialog = None
+        self.destroy()
+
+
+class RemoteDialog(tk.Toplevel):
+    """管理 NAS / 公网上的翻译服务：增删、测试连接、选定一套作为翻译资源。"""
+
+    KINDS_UI = {
+        "openai": "OpenAI 兼容（llama.cpp / Ollama / LM Studio / one-api）",
+        "libretranslate": "LibreTranslate（传统机器翻译）",
+    }
+
+    def __init__(self, app: "App"):
+        super().__init__(app.root)
+        self.app = app
+        self.title("翻译资源（NAS / 公网服务）")
+        self.transient(app.root)
+        self.resizable(True, True)
+        self.configure(bg="#f0f0f0")
+        self.items: list[dict] = [dict(s) for s in getattr(app, "_remote_services", [])]
+        self.index: int = -1
+        self._build()
+        self.protocol("WM_DELETE_WINDOW", self._cancel)
+        self.update_idletasks()
+        w, h = 820, 700
+        self.minsize(700, 480)
+        self._center(w, h)
+        self.grab_set()
+        self.focus_force()
+        if self.items:
+            self._show(0)
+        else:
+            self._show_new()
+
+    def _center(self, w: int, h: int) -> None:
+        self.update_idletasks()
+        rx, ry = self.app.root.winfo_rootx(), self.app.root.winfo_rooty()
+        rw, rh = self.app.root.winfo_width(), self.app.root.winfo_height()
+        x = max(0, rx + (rw - w) // 2)
+        y = max(0, ry + (rh - h) // 3)
+        self.geometry(f"{w}x{h}+{x}+{y}")
+
+    def _build(self) -> None:
+        outer = ttk.Frame(self, padding=12)
+        outer.pack(fill="both", expand=True)
+        outer.columnconfigure(1, weight=1)
+        outer.rowconfigure(0, weight=1)
+
+        # 左：服务列表
+        left = ttk.LabelFrame(outer, text=" 已添加的服务 ", padding=8)
+        left.grid(row=0, column=0, sticky="nsw", padx=(0, 12))
+        self.listbox = tk.Listbox(left, width=26, height=9, exportselection=False,
+                                  activestyle="none")
+        self.listbox.pack(fill="y", expand=True)
+        self.listbox.bind("<<ListboxSelect>>", lambda e: self._on_pick())
+        btns = ttk.Frame(left)
+        btns.pack(fill="x", pady=(8, 0))
+        ttk.Button(btns, text="新增", width=6, command=self._add).pack(side="left")
+        ttk.Button(btns, text="删除", width=6, command=self._delete).pack(side="left", padx=6)
+
+        # 右：编辑区
+        right = ttk.LabelFrame(outer, text=" 服务设置 ", padding=10)
+        right.grid(row=0, column=1, sticky="nsew")
+        right.columnconfigure(1, weight=1)
+
+        self.name_var = tk.StringVar()
+        self.kind_var = tk.StringVar()
+        self.url_var = tk.StringVar()
+        self.model_var = tk.StringVar()
+        self.key_var = tk.StringVar()
+        self.timeout_var = tk.StringVar()
+
+        row = 0
+        ttk.Label(right, text="名称").grid(row=row, column=0, sticky="w", pady=4)
+        ttk.Entry(right, textvariable=self.name_var).grid(row=row, column=1, sticky="ew", pady=4)
+        row += 1
+        ttk.Label(right, text="类型").grid(row=row, column=0, sticky="w", pady=4)
+        self.kind_box = ttk.Combobox(right, textvariable=self.kind_var, state="readonly",
+                                     values=list(self.KINDS_UI.values()))
+        self.kind_box.grid(row=row, column=1, sticky="ew", pady=4)
+        row += 1
+        ttk.Label(right, text="地址").grid(row=row, column=0, sticky="w", pady=4)
+        ttk.Entry(right, textvariable=self.url_var).grid(row=row, column=1, sticky="ew", pady=4)
+        row += 1
+        ttk.Label(right, text="模型").grid(row=row, column=0, sticky="w", pady=4)
+        ttk.Entry(right, textvariable=self.model_var).grid(row=row, column=1, sticky="ew", pady=4)
+        row += 1
+        ttk.Label(right, text="API Key").grid(row=row, column=0, sticky="w", pady=4)
+        ttk.Entry(right, textvariable=self.key_var, show="•").grid(row=row, column=1, sticky="ew", pady=4)
+        row += 1
+        ttk.Label(right, text="超时（秒）").grid(row=row, column=0, sticky="w", pady=4)
+        ttk.Entry(right, textvariable=self.timeout_var, width=8).grid(row=row, column=1, sticky="w", pady=4)
+        row += 1
+
+        # 说明与测试结果放在整行宽度上，避免被右列挤成窄条
+        tips = (
+            "地址填服务根路径即可，例如 NAS 上的 http://192.168.1.20:8080（llama.cpp / Ollama），"
+            "或公网反代后的 https://mt.example.com；LibreTranslate 一般是 http://地址:5000。"
+            "OpenAI 兼容服务要填模型名（如 qwen2.5-7b），LibreTranslate 可以留空。"
+        )
+        ttk.Label(outer, text=tips, style="Muted.TLabel", justify="left",
+                  wraplength=700).grid(row=1, column=0, columnspan=2, sticky="w", pady=(10, 0))
+        self.test_label = ttk.Label(outer, text="", style="Muted.TLabel",
+                                    wraplength=700, justify="left")
+        self.test_label.grid(row=2, column=0, columnspan=2, sticky="w", pady=(6, 0))
+
+        # 底部按钮
+        bottom = ttk.Frame(outer)
+        bottom.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        ttk.Button(bottom, text="测试连接", command=self._test).pack(side="left")
+        ttk.Button(bottom, text="设为当前使用", command=self._use_selected).pack(side="left", padx=8)
+        ttk.Button(bottom, text="保存", style="Primary.TButton",
+                   command=self._save).pack(side="right")
+        ttk.Button(bottom, text="取消", command=self._cancel).pack(side="right", padx=8)
+
+    # ---------------- 列表/表单 ----------------
+    def _refresh_list(self, select: int | None = None) -> None:
+        self.listbox.delete(0, tk.END)
+        for svc in self.items:
+            self.listbox.insert(tk.END, svc.get("name") or "（未命名）")
+        if select is not None and 0 <= select < len(self.items):
+            self.listbox.selection_clear(0, tk.END)
+            self.listbox.selection_set(select)
+            self.listbox.see(select)
+            self.index = select
+
+    def _stash(self) -> None:
+        """把当前表单内容写回列表里对应的那条（允许暂时不完整）。"""
+        form = self._form()
+        if self.index < 0:
+            # 空列表里直接填表：有地址就当成一条新服务收下
+            if form.get("base_url"):
+                self.items.append(form)
+                self.index = len(self.items) - 1
+                self._refresh_list(self.index)
+            return
+        if self.index < len(self.items):
+            self.items[self.index].update(form)
+
+    def _form(self) -> dict:
+        kind = "openai"
+        for key, text in self.KINDS_UI.items():
+            if self.kind_var.get() == text:
+                kind = key
+        return {
+            "name": self.name_var.get().strip(),
+            "kind": kind,
+            "base_url": self.url_var.get().strip(),
+            "model": self.model_var.get().strip(),
+            "api_key": self.key_var.get().strip(),
+            "timeout": self.timeout_var.get().strip() or "60",
+        }
+
+    def _show(self, i: int) -> None:
+        self._stash()
+        if not (0 <= i < len(self.items)):
+            return
+        self.index = i
+        svc = self.items[i]
+        self.name_var.set(svc.get("name", ""))
+        self.kind_var.set(self.KINDS_UI.get(svc.get("kind", "openai"), self.KINDS_UI["openai"]))
+        self.url_var.set(svc.get("base_url", ""))
+        self.model_var.set(svc.get("model", ""))
+        self.key_var.set(svc.get("api_key", ""))
+        self.timeout_var.set(str(svc.get("timeout", 60)))
+        self.test_label.configure(text="")
+        self._refresh_list(i)
+
+    def _show_new(self) -> None:
+        self._stash()
+        self.index = -1
+        self.name_var.set("")
+        self.kind_var.set(self.KINDS_UI["openai"])
+        self.url_var.set("")
+        self.model_var.set("")
+        self.key_var.set("")
+        self.timeout_var.set("60")
+        self.test_label.configure(text="")
+        self.listbox.selection_clear(0, tk.END)
+
+    def _on_pick(self) -> None:
+        sel = self.listbox.curselection()
+        if sel and sel[0] != self.index:
+            self._show(sel[0])
+
+    def _add(self) -> None:
+        self.items.append({"name": "", "kind": "openai", "base_url": "",
+                           "model": "", "api_key": "", "timeout": 60})
+        self._refresh_list(len(self.items) - 1)
+        self._show(len(self.items) - 1)
+        self.listbox.selection_clear(0, tk.END)
+        self.listbox.selection_set(len(self.items) - 1)
+
+    def _delete(self) -> None:
+        if not (0 <= self.index < len(self.items)):
+            return
+        name = self.items[self.index].get("name") or "这条服务"
+        if not messagebox.askyesno("删除服务", f"确定删除「{name}」？", parent=self):
+            return
+        self.items.pop(self.index)
+        if self.items:
+            self._show(0)
+        else:
+            self._show_new()
+            self._refresh_list()
+
+    # ---------------- 动作 ----------------
+    def _test(self) -> None:
+        from .remote import normalize, test_service
+
+        svc = normalize(self._form())
+        if not svc:
+            self.test_label.configure(text="请先填写服务地址", foreground=ERR_RED)
+            return
+        self.test_label.configure(text="正在测试…", foreground=MUTED)
+        self.update_idletasks()
+        ok, msg = test_service(svc)
+        self.test_label.configure(text=msg, foreground=OK_GREEN if ok else ERR_RED)
+
+    def _use_selected(self) -> None:
+        self._stash()
+        from .remote import normalize
+
+        selected = normalize(self._form())
+        if not selected:
+            messagebox.showwarning("提示", "先填写完整的服务地址", parent=self)
+            return
+        self._commit(selected["name"])
+
+    def _commit(self, active: str) -> None:
+        from .remote import normalize_all
+
+        good = normalize_all(self.items)
+        self.app.cfg["translate_engine"] = "remote"
+        self.app.engine_var.set(ENGINE_LABELS["remote"])
+        self.app._apply_remote_services(good, active)
+        self.app._update_engine_hint()
+        self.app._log(f"已选定翻译资源：{active}")
+        self._close()
+
+    def _save(self) -> None:
+        self._stash()
+        from .remote import normalize
+
+        good = [s for s in self.items if normalize(s)]
+        if not good:
+            messagebox.showinfo("提示", "还没有填写完整的服务（至少要有地址）", parent=self)
+            return
+        dropped = len(self.items) - len(good)
+        if dropped:
+            self.app._log(f"有 {dropped} 条服务没填地址，已忽略")
+        # 优先保持当前选中那条的名称
+        current = self._form().get("name") or ""
+        names = [s["name"] for s in good]
+        self.app._apply_remote_services(good, current if current in names else names[0])
+        self._close()
+
+    def _cancel(self) -> None:
+        self._close()
+
+    def _close(self) -> None:
+        try:
+            self.grab_release()
+        except Exception:  # noqa: BLE001
+            pass
+        if self.app._remote_dialog is self:
+            self.app._remote_dialog = None
         self.destroy()
 
 

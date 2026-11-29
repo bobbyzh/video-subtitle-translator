@@ -12,7 +12,8 @@ Batch-generate Chinese subtitles for your videos: **pull embedded English subtit
   Recognised lines are split on **word-level timestamps** and then tightened against the audio energy
   (appear 0.06 s before the first word, disappear 0.15 s after the last one), so subtitles neither pop
   up early nor hang over the silence; neighbouring cues never overlap and a cue is at most ~6.5 s long.
-- **Two translation channels**: online (Google + MyMemory, no API key) or a local LLM (Tencent Hunyuan Hy-MT2-1.8B / Hunyuan-MT-7B via llama.cpp + GGUF, runs on CPU alone). The `auto` mode tries local first and falls back to online.
+- **Three translation channels**: online (Google + MyMemory, no API key), a local LLM (Tencent Hunyuan Hy-MT2-1.8B / Hunyuan-MT-7B via llama.cpp + GGUF, runs on CPU alone), or a self-hosted service on your NAS / the public web. The `auto` mode tries local first and falls back to online.
+  Self-hosted services may speak the **OpenAI-compatible API** (llama.cpp server, Ollama, LM Studio, vLLM, Xinference, one-api / new-api gateways) or **LibreTranslate**; the address can be a LAN box (`http://192.168.1.20:8080`) or a port-forwarded / reverse-proxied domain. Save as many profiles as you like (name, kind, URL, model, API key, timeout), pick the active one from the **Translation resource** dropdown, and use **Manage…** to add, delete and test them.
 - **Bilingual output**: SRT (two tracks with identical timing — maximum compatibility) or ASS (configurable font, size, colour, outline, position; requires libass rendering).
 - **Subtitle styling**: dedicated dialog with a live dark preview; separate size/colour for Chinese and English, bold, outline, top/bottom placement; sizes scale with video resolution.
 - **Hard subtitles**: one click burns the two-line bilingual subtitle into the picture with ffmpeg + libass, producing `.hardsub.mkv` that no player can break.
@@ -93,8 +94,9 @@ subtitles\
 │     ├─ pipeline.py      per-video processing pipeline
 │     ├─ ffmpeg_tools.py  ffmpeg/ffprobe helpers (extract, burn)
 │     ├─ asr.py           faster-whisper ASR
-│     ├─ translate.py     online/offline translation + cache
+│     ├─ translate.py     online / offline / self-hosted translation + cache
 │     ├─ localmt.py       local translation via llama.cpp + Hy-MT
+│     ├─ remote.py        self-hosted services (OpenAI-compatible / LibreTranslate)
 │     ├─ ass.py           ASS writer and subtitle style model
 │     ├─ srt.py           SRT parsing / writing / wrapping
 │     ├─ burnin.py        hard-subtitle burning
