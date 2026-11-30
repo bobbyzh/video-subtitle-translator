@@ -179,14 +179,17 @@ docker compose --profile quality up -d llama-quality
 | 项目 | 值 |
 |------|----|
 | 服务名 | `llama-server.service` |
+| 运行账号 | `llama`（UID/GID `1001`，家目录 `/home/llama`，Shell `/bin/bash`） |
 | 安装目录 | `/opt/llama`，二进制在 `/opt/llama/llama.cpp` |
 | 模型 | `/opt/llama/models/Hy-MT2-1.8B-Q4_K_M.gguf` |
 | 监听 | `0.0.0.0:8080` |
-| API Key | `/etc/llama.env` 的 `LLAMA_API_KEY` |
+| API Key | `/home/llama/.config/llama/llama.env` 的 `LLAMA_API_KEY`，权限 `600`，属主 `llama:llama` |
 | 启动 | `systemctl start llama-server` |
 | 状态/日志 | `systemctl status llama-server` / `journalctl -u llama-server -f` |
 
-公网客户端地址：`http://47.114.124.59:8080`，Key 与服务端 `/etc/llama.env` 一致。启动参数里不要写 `--api-key`，否则 `systemctl status` 会暴露明文；服务会自动读取环境变量 `LLAMA_API_KEY`。
+`llama` 是服务专用账号，不是系统账号：`llama-server` 以它运行，目录和模型保持只读；账号的家目录、SSH 密钥和密码均已配置。SSH 全局仍是“仅公钥”，只在 `/etc/ssh/sshd_config.d/60-llama-password.conf` 中为 `llama` 单独开启密码认证，root 不受影响。
+
+公网客户端地址：`http://47.114.124.59:8080`，Key 与服务端 `/home/llama/.config/llama/llama.env` 一致。启动参数里不要写 `--api-key`，否则 `systemctl status` 会暴露明文；服务会自动读取环境变量 `LLAMA_API_KEY`。旧 `/etc/llama.env` 保留为 root 只读回滚备份，当前 unit 已不再引用。
 
 内存实测：加载 Q4_K_M 后服务 RSS 约 1.3 GB，另有约 0.9 GB swap；连续短句翻译约 1–2 秒。1.6 GiB 内存余量不大，不建议再在同一台机器跑其他大服务；若出现 OOM，可换成官方 `Hy-MT2-1.8B-2Bit-GGUF`（约 600 MB）。
 

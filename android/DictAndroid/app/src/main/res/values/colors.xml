@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="dict_bg">#F2F4F7</color>
+    <color name="dict_accent">#2563EB</color>
+    <color name="dict_white">#FFFFFF</color>
+</resources>

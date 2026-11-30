@@ -6,7 +6,12 @@
 /build/
 /testdata/
 /data/
+/APIKEY.txt
 *.spec.bak
+
+# 原生词典构建产物与测试输出
+/native/build/
+/native/cli_test*.txt
 
 # Python
 __pycache__/
